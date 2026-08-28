@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.example.oldcaresys.mapper.PointsMapper">
+
+    <!-- 先锁定会员行，使同一会员的积分操作串行化；真实加减仍由原子 UPDATE 完成。 -->
+    <!-- 加行锁读取会员积分余额，使同一会员的并发积分事务串行化。 -->
+    <select id="selectBalanceForUpdate" resultType="int">
+        select points
+        from user
+        where id = #{userId}
+          and role = 'MEMBER'
+          and deleted = 0
+        for update
+    </select>
+
+    <!-- 普通读取会员当前积分余额。 -->
+    <select id="selectBalance" resultType="int">
+        select points
+        from user
+        where id = #{userId}
+          and role = 'MEMBER'
+          and deleted = 0
+    </select>
+
+    <!-- 数据库原子加分，避免Java先查后改造成丢失更新。 -->
+    <update id="atomicAdd">
+        update user
+        set points = points + #{amount},
+            update_time = now()
+        where id = #{userId}
+          and role = 'MEMBER'
+          and deleted = 0
+    </update>
+
+    <!-- 条件写在 UPDATE 中，任何并发顺序下都不可能把余额扣成负数。 -->
+    <update id="atomicDeduct">
+        update user
+        set points = points - #{amount},
+            update_time = now()
+        where id = #{userId}
+          and role = 'MEMBER'
+          and deleted = 0
+          and points &gt;= #{amount}
+    </update>
+
+    <!-- 根据唯一幂等键查询积分流水，防止同一业务重复加分或扣分。 -->
+    <select id="selectLedgerByIdempotencyKey"
+            resultType="com.example.oldcaresys.entity.PointsLedger">
+        select *
+        from points_ledger
+        where idempotency_key = #{idempotencyKey}
+    </select>
+
+    <!-- 写入积分流水，记录变化量、变化后余额、业务类型和原因。 -->
+    <insert id="insertLedger" parameterType="com.example.oldcaresys.entity.PointsLedger"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into points_ledger
+            (user_id, change_amount, balance_after, type, biz_id,
+             idempotency_key, reason, operator_id, create_time)
+        values
+            (#{userId}, #{changeAmount}, #{balanceAfter}, #{type}, #{bizId},
+             #{idempotencyKey}, #{reason}, #{operatorId}, #{createTime})
+    </insert>
+
+    <!-- 正向积分建立批次，记录剩余积分和过期时间，支持FIFO扣减与到期处理。 -->
+    <insert id="insertBatch" parameterType="com.example.oldcaresys.entity.PointsBatch"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into points_batch
+            (user_id, source_ledger_id, original_points, remaining_points,
+             expires_at, status, create_time, update_time)
+        values
+            (#{userId}, #{sourceLedgerId}, #{originalPoints}, #{remainingPoints},
+             #{expiresAt}, #{status}, #{createTime}, #{updateTime})
+    </insert>
+
+    <!-- 有过期时间的批次优先，永久批次最后消耗。 -->
+    <select id="selectAvailableBatchesForUpdate"
+            resultType="com.example.oldcaresys.entity.PointsBatch">
+        select *
+        from points_batch
+        where user_id = #{userId}
+          and status = 'ACTIVE'
+          and remaining_points &gt; 0
+          and (expires_at is null or expires_at &gt; #{now})
+        order by (expires_at is null), expires_at, id
+        for update
+    </select>
+
+    <select id="selectDueBatchesForUpdate"
+            resultType="com.example.oldcaresys.entity.PointsBatch">
+        select *
+        from points_batch
+        where user_id = #{userId}
+          and status = 'ACTIVE'
+          and remaining_points &gt; 0
+          and expires_at is not null
+          and expires_at &lt;= #{now}
+        order by expires_at, id
+        for update
+    </select>
+
+    <!-- 从指定批次扣减一部分积分，扣完时把批次状态改为CONSUMED。 -->
+    <update id="consumeBatch">
+        update points_batch
+        set status = if(remaining_points = #{amount}, 'CONSUMED', 'ACTIVE'),
+            remaining_points = remaining_points - #{amount},
+            update_time = now()
+        where id = #{batchId}
+          and status = 'ACTIVE'
+          and remaining_points &gt;= #{amount}
+    </update>
+
+    <!-- 将到期批次剩余积分清零并标为EXPIRED。 -->
+    <update id="expireBatch">
+        update points_batch
+        set remaining_points = 0,
+            status = 'EXPIRED',
+            update_time = now()
+        where id = #{batchId}
+          and status = 'ACTIVE'
+    </update>
+
+    <!-- 分批找出存在到期积分的会员，供每日过期任务逐用户处理。 -->
+    <select id="selectUsersWithDueBatches" resultType="long">
+        select distinct user_id
+        from points_batch
+        where status = 'ACTIVE'
+          and remaining_points &gt; 0
+          and expires_at is not null
+          and expires_at &lt;= #{now}
+          and user_id &gt; #{afterUserId}
+        order by user_id
+        limit #{limit}
+    </select>
+
+    <!-- 查询当前会员积分流水，按创建时间倒序展示。 -->
+    <select id="selectRecordsByUserId"
+            resultType="com.example.oldcaresys.entity.DTO.PointsRecordDTO">
+        select id, change_amount, balance_after, type, biz_id, reason, create_time
+        from points_ledger
+        where user_id = #{userId}
+        order by create_time desc, id desc
+    </select>
+
+    <!-- 根据已签到报名取得会员ID，只有签到成功才允许发放奖励。 -->
+    <select id="selectCheckedInUserId" resultType="long">
+        select user_id
+        from activity_registration
+        where id = #{registrationId}
+          and check_in_status = 'CHECKED_IN'
+          and deleted = 0
+    </select>
+
+    <!-- 根据已完成评测取得会员ID，供评测奖励发放。 -->
+    <select id="selectAssessmentUserId" resultType="long">
+        select user_id
+        from assessment_result
+        where id = #{resultId}
+          and status = 'SUCCESS'
+          and deleted = 0
+    </select>
+
+    <!-- 查询有效预约的会员和套餐积分价格，作为预约扣分依据。 -->
+    <select id="selectAppointmentPointsSource"
+            resultType="com.example.oldcaresys.entity.DTO.AppointmentPointsSourceDTO">
+        select a.user_id, a.points_cost price
+        from appointment a
+        where a.id = #{appointmentId}
+          and a.deleted = 0
+          and a.status in ('PENDING', 'CONFIRMED')
+    </select>
+
+    <!-- 查询已取消预约的原扣分信息，作为取消退分依据。 -->
+    <select id="selectCanceledAppointmentPointsSource"
+            resultType="com.example.oldcaresys.entity.DTO.AppointmentPointsSourceDTO">
+        select user_id, points_cost price
+        from appointment
+        where id=#{appointmentId} and deleted=0 and status='CANCELED'
+    </select>
+</mapper>

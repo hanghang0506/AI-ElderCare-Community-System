@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.AppointmentSlotMapper">
+    <!-- 批量生成预约时段；新时段初始状态统一为AVAILABLE且已预约人数为0。 -->
+    <insert id="insertBatch">
+        insert into appointment_slot
+        (package_id, appoint_date, time_range, max_count, current_count, status, create_time, update_time, deleted)
+        values
+        <foreach collection="slots" item="s" separator=",">
+            (#{s.packageId}, #{s.appointDate}, #{s.timeRange}, #{s.maxCount}, 0, 'AVAILABLE',
+             #{s.createTime}, #{s.updateTime}, 0)
+        </foreach>
+    </insert>
+
+    <!-- 按套餐和日期查询时段，并在SQL中计算remaining_count剩余名额。 -->
+    <select id="selectByPackageAndDate" resultType="com.example.oldcaresys.entity.DTO.AppointmentSlotDTO">
+        select s.id, s.package_id, p.name package_name, s.appoint_date, s.time_range,
+               s.max_count, s.current_count, greatest(s.max_count-s.current_count, 0) remaining_count,
+               s.status
+        from appointment_slot s
+        join appointment_package p on p.id=s.package_id and p.deleted=0
+        where s.package_id=#{packageId} and s.appoint_date=#{appointDate} and s.deleted=0
+        <if test="memberOnly">and p.status='ENABLED' and s.status!='CLOSED'</if>
+        order by s.time_range, s.id
+    </select>
+
+    <!-- 下单前一次取得时段、套餐、价格和状态，供预约事务校验。 -->
+    <select id="selectBookingSource" resultType="com.example.oldcaresys.entity.DTO.AppointmentBookingSourceDTO">
+        select s.id slot_id, s.package_id, p.name package_name, p.price, s.appoint_date,
+               s.time_range, s.max_count, s.current_count, s.status slot_status, p.status package_status
+        from appointment_slot s
+        join appointment_package p on p.id=s.package_id and p.deleted=0
+        where s.id=#{slotId} and s.deleted=0
+    </select>
+
+    <!-- current_count < max_count 放在 SQL 条件中，多个请求并发时也只能有一个成功抢到最后名额。 -->
+    <update id="atomicIncrease">
+        update appointment_slot s
+        set s.current_count=s.current_count+1,
+            s.status=if(s.current_count+1 &gt;= s.max_count, 'FULL', 'AVAILABLE'),
+            s.update_time=now()
+        where s.id=#{slotId} and s.deleted=0 and s.status='AVAILABLE'
+          and s.current_count &lt; s.max_count
+          and exists(select 1 from appointment_package p
+                     where p.id=s.package_id and p.deleted=0 and p.status='ENABLED')
+    </update>
+
+    <!-- 取消预约时原子释放名额，并把非CLOSED时段恢复为AVAILABLE。 -->
+    <update id="atomicRelease">
+        update appointment_slot
+        set current_count=current_count-1,
+            status=if(status='CLOSED', 'CLOSED', 'AVAILABLE'), update_time=now()
+        where id=#{slotId} and deleted=0 and current_count &gt; 0
+    </update>
+
+    <!-- 查询某时段最新已预约人数，作为预约/取消结果返回。 -->
+    <select id="selectCurrentCount" resultType="int">
+        select current_count from appointment_slot where id=#{slotId} and deleted=0
+    </select>
+
+    <!-- 管理员修改时段状态；有预约占用时不能错误地改成可预约满额状态。 -->
+    <update id="updateStatus">
+        update appointment_slot set status=#{status}, update_time=now()
+        where id=#{slotId} and package_id=#{packageId} and deleted=0
+          and (#{status}='CLOSED' or current_count &lt; max_count)
+    </update>
+
+    <!-- 统计套餐从今天起的未删除时段，辅助套餐删除校验。 -->
+    <select id="countFutureSlots" resultType="int">
+        select count(*) from appointment_slot
+        where package_id=#{packageId} and deleted=0 and appoint_date &gt;= current_date()
+    </select>
+    <!-- 删除套餐时批量关闭并逻辑删除其时段。 -->
+    <update id="softDeleteByPackage">
+        update appointment_slot set deleted=1, status='CLOSED', update_time=now()
+        where package_id=#{packageId} and deleted=0
+    </update>
+</mapper>

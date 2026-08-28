@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.AppointmentMapper">
+    <!-- 预约详情公共字段：会员列表、管理列表和详情查询共同复用。 -->
+    <sql id="detailColumns">
+        a.id, a.user_id, u.phone, u.real_name, a.slot_id, a.package_id,
+        p.name package_name, a.points_cost, s.appoint_date, s.time_range, a.status,
+        a.cancel_reason, a.cancel_time,
+        if(a.report_url is null or a.report_url='', false, true) report_available,
+        a.report_original_name, a.report_upload_time, a.create_time, a.update_time, a.archived_at
+    </sql>
+    <!-- 预约与时段、套餐、会员的公共关联关系。 -->
+    <sql id="detailJoin">
+        from appointment a
+        join user u on u.id=a.user_id and u.deleted=0
+        join appointment_slot s on s.id=a.slot_id and s.deleted=0
+        join appointment_package p on p.id=a.package_id and p.deleted=0
+    </sql>
+    <!-- 按主键查询未删除预约实体，供内部业务使用。 -->
+    <select id="selectById" parameterType="long" resultType="com.example.oldcaresys.entity.Appointment">
+        select * from appointment where id=#{id} and deleted=0
+    </select>
+    <!-- 根据会员和requestId查询预约，用于识别客户端重复提交。 -->
+    <select id="selectByUserAndRequest" resultType="com.example.oldcaresys.entity.Appointment">
+        select * from appointment where user_id=#{userId} and request_id=#{requestId} and deleted=0
+    </select>
+    <!-- 查询会员在同一时段是否已有未取消预约，防止重复占位。 -->
+    <select id="selectActiveByUserAndSlot" resultType="com.example.oldcaresys.entity.Appointment">
+        select * from appointment
+        where user_id=#{userId} and slot_id=#{slotId} and active_booking=1 and deleted=0 limit 1
+    </select>
+    <!-- INSERT IGNORE 把并发唯一键冲突转换为 0 行，业务层再判断是幂等重试还是重复预约。 -->
+    <!-- 幂等创建预约；唯一约束冲突时INSERT IGNORE返回0，由Service区分重复原因。 -->
+    <insert id="insertIgnore" useGeneratedKeys="true" keyProperty="id">
+        insert ignore into appointment
+        (user_id, slot_id, package_id, points_cost, request_id, status, create_time, update_time, deleted)
+        values (#{userId},#{slotId},#{packageId},#{pointsCost},#{requestId},#{status},#{createTime},#{updateTime},0)
+    </insert>
+    <!-- 按预约ID和当前会员ID加行锁读取，取消事务只能操作本人预约。 -->
+    <select id="selectOwnedForUpdate" resultType="com.example.oldcaresys.entity.Appointment">
+        select * from appointment
+        where id=#{appointmentId} and user_id=#{userId} and deleted=0 and archived_at is null
+        for update
+    </select>
+    <!-- 条件取消：只允许PENDING/CONFIRMED，避免覆盖已完成等终态。 -->
+    <update id="cancel">
+        update appointment set status='CANCELED',cancel_reason=#{reason},cancel_time=#{cancelTime},update_time=now()
+        where id=#{appointmentId} and deleted=0 and archived_at is null
+          and status in ('PENDING','CONFIRMED')
+    </update>
+    <!-- 会员预约列表：强制携带JWT中的userId，并区分当前数据与归档数据。 -->
+    <select id="selectMemberList" resultType="com.example.oldcaresys.entity.DTO.AppointmentDetailDTO">
+        select <include refid="detailColumns"/> <include refid="detailJoin"/>
+        where a.user_id=#{userId} and a.deleted=0
+        <choose>
+            <when test="archived">and a.archived_at is not null</when>
+            <otherwise>and a.archived_at is null</otherwise>
+        </choose>
+        <if test="status != null and status != ''">and a.status=#{status}</if>
+        order by a.create_time desc,a.id desc
+    </select>
+    <!-- 会员预约详情：appointmentId和userId同时匹配，防止越权查看。 -->
+    <select id="selectMemberDetail" resultType="com.example.oldcaresys.entity.DTO.AppointmentDetailDTO">
+        select <include refid="detailColumns"/> <include refid="detailJoin"/>
+        where a.id=#{appointmentId} and a.user_id=#{userId} and a.deleted=0
+    </select>
+    <!-- 管理端预约列表：支持会员、状态、套餐和日期等动态条件。 -->
+    <select id="selectAdminList" resultType="com.example.oldcaresys.entity.DTO.AppointmentDetailDTO">
+        select <include refid="detailColumns"/> <include refid="detailJoin"/> where a.deleted=0
+        <choose>
+            <when test="archived">and a.archived_at is not null</when>
+            <otherwise>and a.archived_at is null</otherwise>
+        </choose>
+        <if test="keyword != null and keyword != ''">
+            and (u.phone like concat('%',#{keyword},'%') or u.real_name like concat('%',#{keyword},'%'))
+        </if>
+        <if test="status != null and status != ''">and a.status=#{status}</if>
+        <if test="packageId != null">and a.package_id=#{packageId}</if>
+        <if test="appointDate != null">and s.appoint_date=#{appointDate}</if>
+        order by a.create_time desc,a.id desc
+    </select>
+    <!-- 管理端预约详情：管理员可按ID查看任意未删除预约。 -->
+    <select id="selectAdminDetail" resultType="com.example.oldcaresys.entity.DTO.AppointmentDetailDTO">
+        select <include refid="detailColumns"/> <include refid="detailJoin"/>
+        where a.id=#{appointmentId} and a.deleted=0
+    </select>
+    <!-- 乐观条件更新：只有数据库当前状态等于oldStatus时才改成newStatus。 -->
+    <update id="updateStatus">
+        update appointment set status=#{newStatus},update_time=now()
+        where id=#{appointmentId} and deleted=0 and archived_at is null and status=#{oldStatus}
+    </update>
+    <!-- 查询某日已确认预约，供提前一天提醒任务使用。 -->
+    <select id="selectConfirmedByDate" resultType="com.example.oldcaresys.entity.DTO.AppointmentDetailDTO">
+        select <include refid="detailColumns"/> <include refid="detailJoin"/>
+        where a.deleted=0 and a.archived_at is null
+          and a.status='CONFIRMED' and s.appoint_date=#{appointDate} order by a.id
+    </select>
+    <!-- 多表 UPDATE 无法直接稳定地 LIMIT，先用派生表选出一批 ID 再条件更新。 -->
+    <update id="archiveDue">
+        update appointment
+        set archived_at=#{archivedAt}, update_time=now()
+        where archived_at is null
+          and id in (
+            select id from (
+              select a.id
+              from appointment a
+              join appointment_slot s on s.id=a.slot_id
+              where a.deleted=0
+                and a.archived_at is null
+                and a.status in ('COMPLETED','CANCELED')
+                and s.appoint_date &lt; #{cutoffDate}
+              order by a.id
+              limit #{limit}
+            ) due
+          )
+    </update>
+    <!-- 统计截止日前仍未进入终态的预约；这些数据不能直接归档。 -->
+    <select id="countStaleNonTerminal" resultType="int">
+        select count(*)
+        from appointment a
+        join appointment_slot s on s.id=a.slot_id
+        where a.deleted=0
+          and a.archived_at is null
+          and a.status in ('PENDING','CONFIRMED')
+          and s.appoint_date &lt; #{cutoffDate}
+    </select>
+    <!-- 仅已完成预约允许绑定OSS报告对象和上传管理员信息。 -->
+    <update id="updateReport">
+        update appointment set report_url=#{reportObjectKey},report_original_name=#{originalName},
+        report_upload_time=#{uploadTime},report_upload_admin=#{adminUserId},update_time=now()
+        where id=#{appointmentId} and deleted=0 and status='COMPLETED'
+    </update>
+</mapper>

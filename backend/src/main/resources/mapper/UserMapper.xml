@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.example.oldcaresys.mapper.UserMapper">
+    <!-- 新增用户并回填自增ID；密码进入Mapper前已经完成不可逆加密。 -->
+    <insert id="insert" parameterType="com.example.oldcaresys.entity.User" useGeneratedKeys="true" keyProperty="id">
+        insert into `user`
+        (phone, email, password, real_name, gender, birth_date, height, weight, avatar, emergency_contact,
+         member_level, points, status, role, create_time, update_time, deleted)
+        values
+        (#{phone}, #{email}, #{password}, #{realName}, #{gender}, #{birthDate}, #{height}, #{weight}, #{avatar}, #{emergencyContact},
+         #{memberLevel}, #{points}, #{status}, #{role}, #{createTime}, #{updateTime}, #{deleted})
+    </insert>
+
+    <!-- 按用户ID更新加密后的密码；Service随后撤销旧Token。 -->
+    <update id="updatePassword">
+        UPDATE user
+        SET password = #{password},
+            update_time = NOW()
+        WHERE id = #{userId}
+          AND deleted = 0
+    </update>
+
+    <!-- 只更新头像OSS对象Key，不保存本地绝对路径和长期签名URL。 -->
+    <update id="updateAvatar">
+        UPDATE user
+        SET avatar = #{avatar},
+            update_time = NOW()
+        WHERE id = #{userId}
+          AND deleted = 0
+    </update>
+
+    <!-- 管理端会员筛选：多个条件均为可选，where标签会自动处理AND。 -->
+    <select id="selectByIdOrPhoneOrRealname"
+            parameterType="com.example.oldcaresys.entity.User"
+            resultType="com.example.oldcaresys.entity.User">
+        select * from user
+        <where>
+            role = 'MEMBER' AND
+            deleted = 0
+            <if test="id != null">
+                and id = #{id}
+            </if>
+            <if test="phone != null and phone != ''">
+                and phone like concat('%', #{phone}, '%')
+            </if>
+            <if test="realName != null and realName != ''">
+                and real_name like concat('%', #{realName}, '%')
+            </if>
+            <if test="gender != null and gender != ''">
+                and gender = #{gender}
+            </if>
+            <if test="status != null and status != ''">
+                and status = #{status}
+            </if>
+
+        </where>
+        order by create_time desc
+    </select>
+
+    <!-- 登录和注册查重时按手机号查询未删除用户。 -->
+    <select id="selectByPhone" parameterType="string" resultType="com.example.oldcaresys.entity.User">
+        select * from user
+        where phone = #{phone}
+          and deleted = 0
+    </select>
+
+    <!-- 找回密码时按邮箱查询未删除用户。 -->
+    <select id="selectByEmail" parameterType="string" resultType="com.example.oldcaresys.entity.User">
+        select * from user
+        where email = #{email}
+          and deleted = 0
+    </select>
+
+    <!-- 按用户主键查询完整用户实体。 -->
+    <select id="selectById" parameterType="long" resultType="com.example.oldcaresys.entity.User">
+        select * from user
+        where id = #{id}
+          and deleted = 0
+    </select>
+</mapper>

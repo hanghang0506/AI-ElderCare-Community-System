@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.AiConversationMapper">
+    <!-- 创建AI会话，并把数据库自增ID回填给实体。 -->
+    <insert id="insertSession" useGeneratedKeys="true" keyProperty="id">
+        insert into ai_conversation_session(user_id, session_name, create_time, update_time, deleted)
+        values(#{userId}, #{sessionName}, #{createTime}, #{updateTime}, 0)
+    </insert>
+    <!-- 按 sessionId + userId 查询本人会话，防止通过猜会话ID访问他人会话。 -->
+    <select id="selectOwnedSession" resultType="com.example.oldcaresys.entity.AiConversationSession">
+        select * from ai_conversation_session where id=#{id} and user_id=#{userId} and deleted=0
+    </select>
+    <!-- 查询当前会员的未删除会话列表。 -->
+    <select id="selectOwnedSessions" resultType="com.example.oldcaresys.entity.DTO.AiSessionDTO">
+        select id, session_name, create_time, update_time from ai_conversation_session
+        where user_id=#{userId} and deleted=0 order by update_time desc, id desc
+    </select>
+    <!-- 仅会话本人可以逻辑删除会话。 -->
+    <update id="softDeleteSession">
+        update ai_conversation_session set deleted=1, update_time=now()
+        where id=#{id} and user_id=#{userId} and deleted=0
+    </update>
+    <!-- 删除会话时同步逻辑删除会话内消息，保留数据库追踪能力。 -->
+    <update id="softDeleteMessages">
+        update ai_conversation_message set deleted=1, update_time=now()
+        where session_id=#{sessionId} and user_id=#{userId} and deleted=0
+    </update>
+
+    <!-- 保存USER或ASSISTANT消息；流式回复开始前也会先建一条待完成记录。 -->
+    <insert id="insertMessage" useGeneratedKeys="true" keyProperty="id">
+        insert into ai_conversation_message
+          (session_id, user_id, role, message, status, error_message, first_token_ms,
+           create_time, update_time, deleted)
+        values
+          (#{sessionId}, #{userId}, #{role}, #{message}, #{status}, #{errorMessage},
+           #{firstTokenMs}, #{createTime}, #{updateTime}, 0)
+    </insert>
+    <!-- 查询本人某会话的完整可见消息历史。 -->
+    <select id="selectOwnedMessages" resultType="com.example.oldcaresys.entity.DTO.AiConversationMessageDTO">
+        select id, session_id, role, message, status, error_message, first_token_ms, create_time
+        from ai_conversation_message
+        where session_id=#{sessionId} and user_id=#{userId} and deleted=0
+        order by id
+    </select>
+    <!-- 先取最近 20 条，再由 Service 翻转为正常时间顺序，即最近 10 轮。 -->
+    <!-- 获取指定消息之前的最近上下文；内层倒序取最近N条，外层再恢复时间正序。 -->
+    <select id="selectRecentBefore" resultType="com.example.oldcaresys.entity.AiConversationMessage">
+        select * from ai_conversation_message
+        where session_id=#{sessionId} and user_id=#{userId} and id &lt; #{beforeId}
+          and deleted=0 and status in ('SUCCESS','INTERRUPTED')
+        order by id desc limit #{limit}
+    </select>
+    <update id="finishAssistantMessage">
+        update ai_conversation_message
+        set message=#{message}, status=#{status}, error_message=#{errorMessage},
+            first_token_ms=#{firstTokenMs}, update_time=now()
+        where id=#{id} and user_id=#{userId} and deleted=0 and status='GENERATING'
+    </update>
+    <!-- 有新消息时更新会话时间，使会话列表按最近交互排序。 -->
+    <update id="touchSession">
+        update ai_conversation_session set update_time=now()
+        where id=#{id} and user_id=#{userId} and deleted=0
+    </update>
+    <update id="interruptStaleMessages">
+        update ai_conversation_message
+        set status='INTERRUPTED', error_message='ServerRestartOrClientDisconnected', update_time=now()
+        where status='GENERATING' and update_time &lt;= #{cutoff} and deleted=0
+    </update>
+    <!-- GENERATING 可能仍被 SSE 写入，清理任务不与活跃流式请求竞争。 -->
+    <delete id="deleteExpiredMessages">
+        delete from ai_conversation_message
+        where create_time &lt; #{cutoff}
+          and status != 'GENERATING'
+        order by id
+        limit #{limit}
+    </delete>
+    <!-- 消息全部过期清理后，将空会话从会员列表隐藏。 -->
+    <!-- 历史消息清理后，把已无消息的过期空会话一并逻辑删除。 -->
+    <update id="softDeleteEmptyExpiredSessions">
+        update ai_conversation_session s
+        set s.deleted=1, s.update_time=now()
+        where s.deleted=0
+          and s.update_time &lt; #{cutoff}
+          and not exists (
+            select 1 from ai_conversation_message m
+            where m.session_id=s.id and m.deleted=0
+          )
+        order by s.id
+        limit #{limit}
+    </update>
+</mapper>

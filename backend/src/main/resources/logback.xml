@@ -1,0 +1,38 @@
+<configuration>
+    <!-- 1. 统一格式：%X{traceId:-} 从 MDC 里取 traceId，没有就显示空 -->
+    <property name="LOG_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{traceId:-}] %logger{36} - %msg%n"/>
+
+    <!-- 2. 控制台 -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 3. 文件 + 滚动 -->
+<!--    简单理解：现在写 eldercare.log，写满 10MB 或跨天时，自动归档成 eldercare.2026-08-18.0.log 这种带日期和序号的文件-->
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>D:/QQ下载/8月/AI智能养老社区管理系统/log/eldercare.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>D:/QQ下载/8月/AI智能养老社区管理系统/log/eldercare.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>5GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 4. root -->
+<!--    level = 水龙头的滤网粗细（只让 INFO 及以上级别的日志通过）
+
+appender-ref = 水要流到哪个水池（控制台水池、文件水池）-->
+    <root level="WARN">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
+    </root>
+</configuration>

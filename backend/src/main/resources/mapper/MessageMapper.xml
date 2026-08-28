@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.MessageMapper">
+
+    <!-- 查询当前会员的站内消息，支持消息类型和已读状态动态筛选。 -->
+    <select id="selectByUser" resultType="com.example.oldcaresys.entity.DTO.MessageDTO">
+        select id, title, content, type, is_read, create_time, update_time
+        from message
+        where user_id = #{userId}
+          and deleted = 0
+        <if test="type != null and type != ''">
+            and type = #{type}
+        </if>
+        <if test="isRead != null">
+            and is_read = #{isRead}
+        </if>
+        order by create_time desc, id desc
+    </select>
+
+    <!-- 归属条件直接写入 SQL，知道别人的消息 ID 也无法读取。 -->
+    <select id="selectOwnedById" resultType="com.example.oldcaresys.entity.DTO.MessageDTO">
+        select id, title, content, type, is_read, create_time, update_time
+        from message
+        where id = #{messageId}
+          and user_id = #{userId}
+          and deleted = 0
+    </select>
+
+    <!-- 仅本人可以把指定未读消息标为已读；重复操作不会破坏数据。 -->
+    <update id="markRead">
+        update message
+        set is_read = 1,
+            update_time = now()
+        where id = #{messageId}
+          and user_id = #{userId}
+          and deleted = 0
+    </update>
+
+    <!-- 将当前会员全部未读消息批量标为已读。 -->
+    <update id="markAllRead">
+        update message
+        set is_read = 1,
+            update_time = now()
+        where user_id = #{userId}
+          and is_read = 0
+          and deleted = 0
+    </update>
+
+    <!-- 统计当前会员未读数，用于导航角标。 -->
+    <select id="countUnread" resultType="long">
+        select count(*)
+        from message
+        where user_id = #{userId}
+          and is_read = 0
+          and deleted = 0
+    </select>
+
+    <!-- 保存最终站内消息；notification_task_id唯一约束保证同一任务最多投递一次。 -->
+    <insert id="insert" parameterType="com.example.oldcaresys.entity.Message"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into message
+            (notification_task_id, user_id, title, content, type,
+             is_read, create_time, update_time, deleted)
+        values
+            (#{notificationTaskId}, #{userId}, #{title}, #{content}, #{type},
+             #{isRead}, #{createTime}, #{updateTime}, #{deleted})
+    </insert>
+</mapper>

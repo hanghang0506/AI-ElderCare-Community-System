@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.ActivityMapper">
+
+    <!-- 公共字段片段：下面多个查询通过 include 复用，避免活动字段清单重复。 -->
+    <sql id="activityColumns">
+        id, title, cover_url, content, location,
+        registration_start, registration_end, activity_start, activity_end,
+        max_participants, current_participants, status, create_time, update_time
+    </sql>
+
+    <!-- 管理端活动列表：支持标题、状态条件；管理端可以看到草稿和已结束活动。 -->
+    <select id="selectAdminList" resultType="com.example.oldcaresys.entity.DTO.ActivityDTO">
+        select <include refid="activityColumns"/>
+        from community_activity
+        where deleted = 0
+        <if test="title != null and title != ''">
+            and title like concat('%', #{title}, '%')
+        </if>
+        <if test="status != null and status != ''">
+            and status = #{status}
+        </if>
+        order by activity_start desc, id desc
+    </select>
+
+    <!-- 管理端按主键查询活动详情，不限制活动状态。 -->
+    <select id="selectAdminById" resultType="com.example.oldcaresys.entity.DTO.ActivityDTO">
+        select <include refid="activityColumns"/>
+        from community_activity
+        where id = #{activityId}
+          and deleted = 0
+    </select>
+
+    <!-- 加行锁读取活动：报名、取消等事务修改前使用，防止并发状态互相覆盖。 -->
+    <select id="selectAdminByIdForUpdate" resultType="com.example.oldcaresys.entity.DTO.ActivityDTO">
+        select <include refid="activityColumns"/>
+        from community_activity
+        where id = #{activityId}
+          and deleted = 0
+        for update
+    </select>
+
+    <!-- 会员端活动列表：只返回会员当前允许查看的活动，并支持条件筛选。 -->
+    <select id="selectMemberList" resultType="com.example.oldcaresys.entity.DTO.ActivityDTO">
+        select <include refid="activityColumns"/>
+        from community_activity
+        where deleted = 0
+          and status != 'DRAFT'
+        <if test="status != null and status != ''">
+            and status = #{status}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            and (title like concat('%', #{keyword}, '%')
+                 or location like concat('%', #{keyword}, '%'))
+        </if>
+        order by
+          case status
+            when 'REGISTRATING' then 1
+            when 'IN_PROGRESS' then 2
+            else 3
+          end,
+          activity_start asc,
+          id desc
+    </select>
+
+    <!-- 会员端活动详情：在SQL中限制可见状态，避免通过猜ID查看草稿。 -->
+    <select id="selectMemberById" resultType="com.example.oldcaresys.entity.DTO.ActivityDTO">
+        select <include refid="activityColumns"/>
+        from community_activity
+        where id = #{activityId}
+          and deleted = 0
+          and status != 'DRAFT'
+    </select>
+
+    <!-- 新增活动；useGeneratedKeys 会把数据库自增ID回填到实体的 id 属性。 -->
+    <insert id="insert" parameterType="com.example.oldcaresys.entity.CommunityActivity"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into community_activity
+            (title, cover_url, content, location, registration_start, registration_end,
+             activity_start, activity_end, max_participants, current_participants,
+             status, create_time, update_time, deleted)
+        values
+            (#{title}, #{coverUrl}, #{content}, #{location}, #{registrationStart}, #{registrationEnd},
+             #{activityStart}, #{activityEnd}, #{maxParticipants}, 0,
+             #{status}, #{createTime}, #{updateTime}, 0)
+    </insert>
+
+    <!-- 更新活动基本信息；动态 if 只修改本次非空字段。 -->
+    <update id="update" parameterType="com.example.oldcaresys.entity.CommunityActivity">
+        update community_activity
+        set title = #{title},
+            cover_url = #{coverUrl},
+            content = #{content},
+            location = #{location},
+            registration_start = #{registrationStart},
+            registration_end = #{registrationEnd},
+            activity_start = #{activityStart},
+            activity_end = #{activityEnd},
+            max_participants = #{maxParticipants},
+            update_time = #{updateTime}
+        where id = #{id}
+          and deleted = 0
+          and status in ('DRAFT', 'REGISTRATING')
+    </update>
+
+    <!-- 条件更新活动状态，Service会检查合法的状态流转。 -->
+    <update id="updateStatus">
+        update community_activity
+        set status = #{toStatus},
+            update_time = now()
+        where id = #{activityId}
+          and status = #{fromStatus}
+          and deleted = 0
+    </update>
+
+    <!-- 仅草稿允许逻辑删除；deleted=1 后普通查询不再返回。 -->
+    <update id="softDeleteDraft">
+        update community_activity
+        set deleted = 1,
+            update_time = now()
+        where id = #{activityId}
+          and status = 'DRAFT'
+          and current_participants = 0
+          and deleted = 0
+    </update>
+
+    <!-- 原子增加报名人数：条件 current_participants < max_participants 防止并发超员。 -->
+    <update id="incrementParticipants">
+        update community_activity
+        set current_participants = current_participants + 1,
+            update_time = now()
+        where id = #{activityId}
+          and deleted = 0
+          and status = 'REGISTRATING'
+          and registration_start &lt;= #{now}
+          and registration_end &gt;= #{now}
+          and current_participants &lt; max_participants
+    </update>
+
+    <!-- 取消报名时原子释放一个名额，并防止人数减成负数。 -->
+    <update id="decrementParticipants">
+        update community_activity
+        set current_participants = current_participants - 1,
+            update_time = now()
+        where id = #{activityId}
+          and deleted = 0
+          and current_participants &gt; 0
+    </update>
+
+    <!-- 查询活动当前报名人数，用于向前端返回最新余量。 -->
+    <select id="selectCurrentParticipants" resultType="int">
+        select current_participants
+        from community_activity
+        where id = #{activityId}
+          and deleted = 0
+    </select>
+</mapper>

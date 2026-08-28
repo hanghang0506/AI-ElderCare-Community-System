@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.example.oldcaresys.mapper.MemberManagementMapper">
+
+    <!-- 只查询列表需要的字段，防止密码等敏感数据进入响应对象。 -->
+    <!-- 管理端会员分页数据源：支持手机号、姓名、等级和状态等动态筛选。 -->
+    <select id="selectMemberList"
+            parameterType="com.example.oldcaresys.entity.DTO.MemberQueryDTO"
+            resultType="com.example.oldcaresys.entity.DTO.MemberListItemDTO">
+        select id, phone, email, real_name, gender, birth_date,
+               member_level, points, status, create_time
+        from user
+        <where>
+            role = 'MEMBER'
+            and deleted = 0
+            <if test="id != null">
+                and id = #{id}
+            </if>
+            <if test="phone != null and phone != ''">
+                and phone like concat('%', #{phone}, '%')
+            </if>
+            <if test="realName != null and realName != ''">
+                and real_name like concat('%', #{realName}, '%')
+            </if>
+            <if test="gender != null and gender != ''">
+                and gender = #{gender}
+            </if>
+            <if test="status != null and status != ''">
+                and status = #{status}
+            </if>
+            <if test="memberLevel != null and memberLevel != ''">
+                and member_level = #{memberLevel}
+            </if>
+        </where>
+        order by create_time desc, id desc
+    </select>
+
+    <!-- 聚合会员健康概况，只返回详情页需要的最近记录和统计字段。 -->
+    <select id="selectHealthSummary"
+            parameterType="long"
+            resultType="com.example.oldcaresys.entity.DTO.MemberHealthSummaryDTO">
+        select count(*) as record_count,
+               max(recorded_at) as latest_recorded_at
+        from health_record
+        where user_id = #{userId}
+          and deleted = 0
+    </select>
+
+    <!-- 聚合会员预约数量，不加载全部预约明细。 -->
+    <select id="selectAppointmentSummary"
+            parameterType="long"
+            resultType="com.example.oldcaresys.entity.DTO.MemberAppointmentSummaryDTO">
+        select count(*) as total_count,
+               coalesce(sum(status = 'PENDING'), 0) as pending_count,
+               coalesce(sum(status = 'CONFIRMED'), 0) as confirmed_count,
+               coalesce(sum(status = 'CANCELED'), 0) as canceled_count,
+               coalesce(sum(status = 'COMPLETED'), 0) as completed_count
+        from appointment
+        where user_id = #{userId}
+          and deleted = 0
+    </select>
+
+    <!-- 查询会员最近一条预约摘要，供管理端会员详情展示。 -->
+    <select id="selectLatestAppointment"
+            parameterType="long"
+            resultType="com.example.oldcaresys.entity.DTO.MemberLatestAppointmentDTO">
+        select a.id as appointment_id,
+               a.status,
+               s.appoint_date,
+               s.time_range,
+               p.name as package_name
+        from appointment a
+        left join appointment_slot s on s.id = a.slot_id and s.deleted = 0
+        left join appointment_package p on p.id = a.package_id and p.deleted = 0
+        where a.user_id = #{userId}
+          and a.deleted = 0
+        order by a.create_time desc, a.id desc
+        limit 1
+    </select>
+
+    <!-- 管理员启用/禁用会员，同时更新时间；角色条件防止误改管理员。 -->
+    <update id="updateMemberStatus">
+        update user
+        set status = #{status},
+            update_time = now()
+        where id = #{userId}
+          and role = 'MEMBER'
+          and deleted = 0
+    </update>
+
+    <!-- 管理员调整会员等级，只允许修改MEMBER。 -->
+    <update id="updateMemberLevel">
+        update user
+        set member_level = #{memberLevel},
+            update_time = now()
+        where id = #{userId}
+          and role = 'MEMBER'
+          and deleted = 0
+    </update>
+
+    <!-- 个人中心只允许更新明确列出的白名单字段，用户 ID 永远来自 JWT。 -->
+    <!-- 会员修改本人资料；只更新允许开放的个人字段。 -->
+    <update id="updateProfile">
+        update user
+        <set>
+            <if test="profile.realName != null">
+                real_name = #{profile.realName},
+            </if>
+            <if test="profile.gender != null">
+                gender = #{profile.gender},
+            </if>
+            <if test="profile.birthDate != null">
+                birth_date = #{profile.birthDate},
+            </if>
+            <if test="profile.height != null">
+                height = #{profile.height},
+            </if>
+            <if test="profile.emergencyContact != null">
+                emergency_contact = #{profile.emergencyContact},
+            </if>
+            update_time = now()
+        </set>
+        where id = #{userId}
+          and deleted = 0
+    </update>
+</mapper>

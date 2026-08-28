@@ -1,0 +1,129 @@
+spring:
+  application:
+    name: SpringMybatis
+  ai:
+    deepseek:
+      api-key: ${DEEPSEEK_API_KEY:}
+      chat:
+        options:
+          model: deepseek-chat
+          # 评测使用统一尺度，降低同一答卷重复调用时的随机差异。
+          temperature: 0.0
+    chat:
+      memory:
+        repository:
+          jdbc:
+            initialize-schema: always
+    # Spring AI 自带重试即可；不额外引入复杂的熔断/重试框架。
+    retry:
+      max-attempts: 3
+      backoff:
+        initial-interval: 1s
+        multiplier: 2
+        max-interval: 5s
+      # 参数错误、鉴权错误等 4xx 不重试，避免重复消耗模型额度。
+      on-client-errors: false
+#      deepseek:
+#        api-key: ${DEEPSEEK_API_KEY}
+#        chat:
+#          model: deepseek-chat
+#    ai:
+#      openai:
+#        api-key: ${DEEPSEEK_API_KEY}
+#        base-url: https://api.deepseek.com
+#        chat:
+#          model: deepseek-v4-flash
+
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB
+
+  # 同时作用于 Spring Boot 管理的同步和流式 HTTP 客户端。
+  http:
+    clients:
+      connect-timeout: 5s
+      read-timeout: 120s
+
+  datasource:
+    type: com.zaxxer.hikari.HikariDataSource
+    url: jdbc:mysql://localhost:3306/eldercare?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: root
+    password: ${DB_PASSWORD:}
+
+#    QQ 邮箱 SMTP 配置（授权码建议用环境变量 MAIL_AUTH_CODE 覆盖）
+  mail:
+    host: smtp.qq.com
+    port: 587
+    username: 1277299259@qq.com
+    password: ${MAIL_AUTH_CODE:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+
+#    redis 配置
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      database: 0
+
+
+mybatis:
+  configuration:
+    #驼峰式命名
+    map-underscore-to-camel-case: true
+    #日志实现类
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    #日志前缀
+    log-prefix: mybatis.
+
+
+  #配置别名包,通常是模型（entity）所在包，仅仅写类名就ok
+  type-aliases-package: com.example.oldcaresys.entity
+  mapper-locations:
+    - classpath:/mapper/**/*.xml
+
+# OpenAPI 文档：分组由 OpenApiConfig 定义，Swagger UI 保留本次调试的 Bearer Token。
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    persist-authorization: true
+    display-request-duration: true
+    operations-sorter: method
+    tags-sorter: alpha
+    groups-order: asc
+  default-flat-param-object: true
+
+# application.yml
+page helper:
+  helper-dialect: mysql  # 数据库类型
+  reasonable: true       # 分页合理化，true时pageNum<=0查第一页，pageNum>总页数查最后一页
+  support-methods-arguments: true
+  params: count=countSql
+
+
+#redis
+
+
+#jwt
+jwt:
+  secret: ${JWT_SECRET:change-this-in-production}
+  expire-time: 604800000
+
+# 阿里云 OSS。AccessKey 只从环境变量读取，禁止提交到代码仓库。
+aliyun:
+  oss:
+    endpoint: https://oss-cn-beijing.aliyuncs.com
+    region: cn-beijing
+    bucket-name: eldercare-2608
+    access-key-id: ${OSS_ACCESS_KEY_ID:}
+    access-key-secret: ${OSS_ACCESS_KEY_SECRET:}
+
+#    spring ai
+# spring ai 相关配置

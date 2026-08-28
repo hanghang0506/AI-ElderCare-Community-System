@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.HealthRecordMapper">
+
+    <!--
+      趋势统计的动态指标列。indicator来自Mapper方法的@Param("indicator")。
+      IntelliJ可能在独立sql片段里把indicator标红，因为它看不到include后的方法上下文；
+      MyBatis运行时会把selectOverallStats/selectMonthlyStats的参数传给本片段，不影响执行。
+      choose只输出固定列名，不使用${}拼接用户输入，从源头避免SQL注入。
+    -->
+    <sql id="metricColumn">
+        <choose>
+            <when test="indicator == 'SYSTOLIC'">systolic</when>
+            <when test="indicator == 'DIASTOLIC'">diastolic</when>
+            <when test="indicator == 'BLOOD_SUGAR'">blood_sugar</when>
+            <when test="indicator == 'HEART_RATE'">heart_rate</when>
+            <when test="indicator == 'WEIGHT'">weight</when>
+            <when test="indicator == 'BMI'">bmi</when>
+            <otherwise>NULL</otherwise>
+        </choose>
+    </sql>
+
+    <!-- 新增本人健康记录；#{属性名}从HealthRecord实体读取并使用预编译参数绑定。 -->
+    <insert id="insert" parameterType="com.example.oldcaresys.entity.HealthRecord"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into health_record
+        (user_id, systolic, diastolic, blood_sugar, heart_rate, weight, bmi,
+         memo, recorded_at, create_time, update_time, deleted)
+        values
+        (#{userId}, #{systolic}, #{diastolic}, #{bloodSugar}, #{heartRate}, #{weight}, #{bmi},
+         #{memo}, #{recordedAt}, #{createTime}, #{updateTime}, 0)
+    </insert>
+
+    <!--
+      查询本人健康详情。recordId、userId对应接口上的@Param同名参数；
+      同时限制id和user_id，即使会员猜到他人记录ID也查询不到。
+    -->
+    <select id="selectOwnedById" resultType="com.example.oldcaresys.entity.DTO.HealthRecordDTO">
+        select id, systolic, diastolic, blood_sugar, heart_rate, weight, bmi,
+               memo, recorded_at, create_time
+        from health_record
+        where id=#{recordId} and user_id=#{userId} and deleted=0
+    </select>
+
+    <!-- 查询本人健康记录实体，主要供内部异常判断和后续业务处理。 -->
+    <select id="selectEntityById" resultType="com.example.oldcaresys.entity.HealthRecord">
+        select * from health_record
+        where id=#{recordId} and user_id=#{userId} and deleted=0
+    </select>
+
+    <!-- 查询当前会员历史记录，按测量时间倒序；userId来自JWT当前用户。 -->
+    <select id="selectHistory" resultType="com.example.oldcaresys.entity.DTO.HealthRecordDTO">
+        select id, systolic, diastolic, blood_sugar, heart_rate, weight, bmi,
+               memo, recorded_at, create_time
+        from health_record
+        where user_id=#{userId} and deleted=0
+        order by recorded_at desc, id desc
+    </select>
+
+    <!-- 统计指定时间范围内某指标的平均值、最大值、最小值和有效样本数。 -->
+    <select id="selectOverallStats" resultType="com.example.oldcaresys.entity.DTO.HealthMetricAggregateDTO">
+        select avg(<include refid="metricColumn"/>) average_value,
+               max(<include refid="metricColumn"/>) max_value,
+               min(<include refid="metricColumn"/>) min_value,
+               count(<include refid="metricColumn"/>) sample_count
+        from health_record
+        where user_id=#{userId} and deleted=0
+          and recorded_at &gt;= #{startTime} and recorded_at &lt; #{endTime}
+    </select>
+
+    <!-- 按月份聚合某指标，用于生成最近6个月趋势；空指标值不参与分组统计。 -->
+    <select id="selectMonthlyStats" resultType="com.example.oldcaresys.entity.DTO.HealthMetricAggregateDTO">
+        select date_format(recorded_at, '%Y-%m') month_key,
+               avg(<include refid="metricColumn"/>) average_value,
+               max(<include refid="metricColumn"/>) max_value,
+               min(<include refid="metricColumn"/>) min_value,
+               count(<include refid="metricColumn"/>) sample_count
+        from health_record
+        where user_id=#{userId} and deleted=0
+          and recorded_at &gt;= #{startTime} and recorded_at &lt; #{endTime}
+          and <include refid="metricColumn"/> is not null
+        group by date_format(recorded_at, '%Y-%m')
+        order by month_key
+    </select>
+</mapper>

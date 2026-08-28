@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.AiTaskMapper">
+    <!-- 按幂等键插入AI任务；INSERT IGNORE让重复业务只保留一条任务。 -->
+    <insert id="insertIgnore" useGeneratedKeys="true" keyProperty="id">
+        insert ignore into ai_task
+          (user_id, biz_type, biz_id, idempotency_key, status, retry_count,
+           next_retry_time, last_error, create_time, update_time)
+        values
+          (#{userId}, #{bizType}, #{bizId}, #{idempotencyKey}, #{status}, #{retryCount},
+           #{nextRetryTime}, #{lastError}, #{createTime}, #{updateTime})
+    </insert>
+    <!-- 根据业务幂等键查询已存在任务。 -->
+    <select id="selectByKey" resultType="com.example.oldcaresys.entity.AiTask">
+        select * from ai_task where idempotency_key=#{idempotencyKey}
+    </select>
+    <!-- 按任务ID查询任务详情。 -->
+    <select id="selectById" resultType="com.example.oldcaresys.entity.AiTask">
+        select * from ai_task where id=#{id}
+    </select>
+    <!-- 条件更新相当于轻量任务锁，多线程或多实例只能有一个执行者抢到任务。 -->
+    <!-- 抢占待执行任务：只有当前可调度状态才能改为PROCESSING。 -->
+    <update id="claim">
+        update ai_task set status='PROCESSING', update_time=now()
+        where id=#{id} and status in ('PENDING','FAILED')
+    </update>
+    <!-- AI调用和业务回写完成后标记成功。 -->
+    <update id="markSuccess">
+        update ai_task set status='SUCCESS', next_retry_time=null, last_error=null, update_time=now()
+        where id=#{id}
+    </update>
+    <!-- 记录失败原因、重试次数和下一次可重试时间。 -->
+    <update id="markFailed">
+        update ai_task set status='FAILED', retry_count=retry_count+1,
+            next_retry_time=#{nextRetryTime}, last_error=#{lastError}, update_time=now()
+        where id=#{id} and status != 'SUCCESS'
+    </update>
+    <!-- 管理员补偿重试时把失败任务重置为待执行。 -->
+    <update id="reset">
+        update ai_task set status='PENDING', retry_count=0,
+            next_retry_time=now(), last_error=null, update_time=now()
+        where id=#{id} and status='FAILED'
+    </update>
+    <!-- 回收长时间停留在PROCESSING的任务，防止服务异常后永久卡住。 -->
+    <update id="recoverStaleProcessing">
+        update ai_task set status='FAILED', retry_count=retry_count+1,
+            next_retry_time=now(), last_error='StaleProcessingRecovered', update_time=now()
+        where status='PROCESSING' and update_time &lt;= #{cutoff}
+    </update>
+    <!-- 分批查询当前到达执行时间的任务ID，供调度器派发。 -->
+    <select id="selectDispatchableIds" resultType="long">
+        select id from ai_task
+        where retry_count &lt; #{maxRetryCount}
+          and (status='PENDING' or (status='FAILED' and next_retry_time &lt;= #{now}))
+        order by id limit #{limit}
+    </select>
+    <select id="selectList" resultType="com.example.oldcaresys.entity.DTO.AiTaskDTO">
+        select id, user_id, biz_type, biz_id, status, retry_count, next_retry_time,
+               last_error, create_time, update_time
+        from ai_task
+        <where><if test="status != null and status != ''">status=#{status}</if></where>
+        order by create_time desc, id desc
+    </select>
+</mapper>

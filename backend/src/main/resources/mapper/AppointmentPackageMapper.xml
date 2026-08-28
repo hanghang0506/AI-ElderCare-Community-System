@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.AppointmentPackageMapper">
+    <!-- 套餐列表；memberOnly=true时只返回ENABLED套餐。 -->
+    <select id="selectList" resultType="com.example.oldcaresys.entity.AppointmentPackage">
+        select * from appointment_package
+        where deleted = 0
+        <if test="memberOnly">and status = 'ENABLED'</if>
+        <if test="!memberOnly and status != null and status != ''">and status = #{status}</if>
+        <if test="keyword != null and keyword != ''">
+            and (name like concat('%', #{keyword}, '%') or suitable_people like concat('%', #{keyword}, '%'))
+        </if>
+        order by id desc
+    </select>
+
+    <!-- 按ID查询套餐；会员查询时额外限制ENABLED状态。 -->
+    <select id="selectById" resultType="com.example.oldcaresys.entity.AppointmentPackage">
+        select * from appointment_package
+        where id = #{id} and deleted = 0
+        <if test="memberOnly">and status = 'ENABLED'</if>
+    </select>
+
+    <!-- 管理员新增套餐，并回填自增ID。 -->
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        insert into appointment_package
+        (name, cover_url, description, price, suitable_people, items, status, create_time, update_time, deleted)
+        values (#{name}, #{coverUrl}, #{description}, #{price}, #{suitablePeople}, #{items}, #{status},
+                #{createTime}, #{updateTime}, 0)
+    </insert>
+
+    <!-- 更新套餐名称、积分价格、适用人群和检查项目等信息。 -->
+    <update id="update">
+        update appointment_package
+        set name=#{name}, cover_url=#{coverUrl}, description=#{description}, price=#{price},
+            suitable_people=#{suitablePeople}, items=#{items}, status=#{status}, update_time=now()
+        where id=#{id} and deleted=0
+    </update>
+
+    <!-- 启用或停用套餐；停用后会员端不再查询到。 -->
+    <update id="updateStatus">
+        update appointment_package set status=#{status}, update_time=now() where id=#{id} and deleted=0
+    </update>
+
+    <!-- 套餐逻辑删除，保留历史预约外键关系。 -->
+    <update id="softDelete">
+        update appointment_package set deleted=1, update_time=now() where id=#{id} and deleted=0
+    </update>
+
+    <!-- 删除套餐前统计关联预约，避免破坏已有业务记录。 -->
+    <select id="countAppointments" resultType="int">
+        select count(*) from appointment where package_id=#{id} and deleted=0
+    </select>
+</mapper>

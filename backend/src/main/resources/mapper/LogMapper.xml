@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.example.oldcaresys.mapper.LogMapper">
+
+    <!-- 写入操作日志，并回填自增ID。 -->
+    <insert id="insert" parameterType="com.example.oldcaresys.entity.Log" useGeneratedKeys="true" keyProperty="id">
+        insert into `log`
+        (module, action, operator, method, target_id, args, result, success, err_msg, cost_ms, create_time)
+        values
+        (#{module}, #{action}, #{operator}, #{method}, #{targetId}, #{args}, #{result}, #{success}, #{errMsg}, #{costMs}, #{createTime})
+    </insert>
+
+    <!-- 按日志ID物理删除记录。 -->
+    <delete id="deleteById" parameterType="long">
+        update `log` set deleted = 1 where id = #{id}
+    </delete>
+
+    <!-- 动态更新日志实体中本次提供的非空字段。 -->
+    <update id="update" parameterType="com.example.oldcaresys.entity.Log">
+        update `log`
+        <set>
+            <if test="module != null and module != ''">module = #{module},</if>
+            <if test="action != null and action != ''">action = #{action},</if>
+            <if test="operator != null and operator != ''">operator = #{operator},</if>
+            <if test="method != null and method != ''">method = #{method},</if>
+            <if test="targetId != null and targetId != ''">target_id = #{targetId},</if>
+            <if test="args != null">args = #{args},</if>
+            <if test="result != null">result = #{result},</if>
+            <if test="success != null">success = #{success},</if>
+            <if test="errMsg != null">err_msg = #{errMsg},</if>
+            <if test="costMs != null">cost_ms = #{costMs},</if>
+        </set>
+        where id = #{id}
+    </update>
+
+    <!-- 按ID查询单条日志。 -->
+    <select id="selectById" parameterType="long" resultType="com.example.oldcaresys.entity.Log">
+        select * from `log` where id = #{id} and deleted = 0
+    </select>
+
+    <!-- 管理端日志列表；where中的if根据查询对象动态添加条件。 -->
+    <select id="selectList" parameterType="com.example.oldcaresys.entity.Log" resultType="com.example.oldcaresys.entity.Log">
+        select * from `log`
+        <where>
+            deleted = 0
+            <if test="module != null and module != ''">and module like concat('%', #{module}, '%')</if>
+            <if test="action != null and action != ''">and action like concat('%', #{action}, '%')</if>
+            <if test="operator != null and operator != ''">and operator like concat('%', #{operator}, '%')</if>
+            <if test="method != null and method != ''">and method like concat('%', #{method}, '%')</if>
+            <if test="targetId != null and targetId != ''">and target_id = #{targetId}</if>
+            <if test="success != null">and success = #{success}</if>
+        </where>
+        order by create_time desc
+    </select>
+</mapper>

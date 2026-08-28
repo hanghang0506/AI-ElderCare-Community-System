@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.ActivityRegistrationMapper">
+
+    <!-- 查询会员当前有效报名关系；已取消记录不算“已报名”。 -->
+    <select id="selectByUserAndActivity" resultType="com.example.oldcaresys.entity.ActivityRegistration">
+        select id, user_id, activity_id, registration_status, check_in_status, check_in_time,
+               cancel_time, create_time, update_time, deleted
+        from activity_registration
+        where user_id = #{userId}
+          and activity_id = #{activityId}
+          and registration_status = 'REGISTERED'
+          and deleted = 0
+    </select>
+
+    <!-- 加行锁查询有效报名，保证取消/签到事务对同一报名串行处理。 -->
+    <select id="selectByUserAndActivityForUpdate"
+            resultType="com.example.oldcaresys.entity.ActivityRegistration">
+        select id, user_id, activity_id, registration_status, check_in_status, check_in_time,
+               cancel_time, create_time, update_time, deleted
+        from activity_registration
+        where user_id = #{userId}
+          and activity_id = #{activityId}
+          and registration_status = 'REGISTERED'
+          and deleted = 0
+        for update
+    </select>
+
+    <!-- 查询会员与活动的任意历史关系，包括已取消记录，供重新报名复用。 -->
+    <select id="selectAnyByUserAndActivity"
+            resultType="com.example.oldcaresys.entity.ActivityRegistration">
+        select id, user_id, activity_id, registration_status, check_in_status, check_in_time,
+               cancel_time, create_time, update_time, deleted
+        from activity_registration
+        where user_id = #{userId}
+          and activity_id = #{activityId}
+          and deleted = 0
+    </select>
+
+    <!-- 加行锁查询任意历史报名，避免并发重新报名生成冲突状态。 -->
+    <select id="selectAnyByUserAndActivityForUpdate"
+            resultType="com.example.oldcaresys.entity.ActivityRegistration">
+        select id, user_id, activity_id, registration_status, check_in_status, check_in_time,
+               cancel_time, create_time, update_time, deleted
+        from activity_registration
+        where user_id = #{userId}
+          and activity_id = #{activityId}
+          and deleted = 0
+        for update
+    </select>
+
+    <!-- 首次报名插入关系；数据库唯一约束 user_id + activity_id 防止重复报名。 -->
+    <insert id="insert" parameterType="com.example.oldcaresys.entity.ActivityRegistration"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into activity_registration
+            (user_id, activity_id, registration_status, check_in_status, check_in_time, cancel_time,
+             create_time, update_time, deleted)
+        values
+            (#{userId}, #{activityId}, #{registrationStatus}, #{checkInStatus}, null, null,
+             #{createTime}, #{updateTime}, 0)
+    </insert>
+
+    <!-- 将已取消的历史记录恢复为已报名，而不是重复插入新行。 -->
+    <update id="reactivate">
+        update activity_registration
+        set registration_status = 'REGISTERED',
+            check_in_status = 'NOT_CHECKED_IN',
+            check_in_time = null,
+            cancel_time = null,
+            create_time = #{now},
+            update_time = #{now}
+        where id = #{registrationId}
+          and registration_status = 'CANCELLED'
+          and deleted = 0
+    </update>
+
+    <!-- 仅将 REGISTERED 状态改为 CANCELLED，重复取消影响行数为0。 -->
+    <update id="cancel">
+        update activity_registration
+        set registration_status = 'CANCELLED',
+            cancel_time = #{now},
+            update_time = #{now}
+        where id = #{registrationId}
+          and registration_status = 'REGISTERED'
+          and check_in_status = 'NOT_CHECKED_IN'
+          and deleted = 0
+    </update>
+
+    <!-- 查询当前会员的活动记录；userId来自JWT，不接受前端任意指定。 -->
+    <select id="selectMine" resultType="com.example.oldcaresys.entity.DTO.MyActivityDTO">
+        select ar.id as registration_id,
+               ca.id as activity_id,
+               ca.title,
+               ca.cover_url,
+               ca.location,
+               ca.activity_start,
+               ca.activity_end,
+               ca.status as activity_status,
+               ar.registration_status,
+               ar.check_in_status,
+               ar.check_in_time,
+               ar.create_time as registration_time,
+               ar.cancel_time
+        from activity_registration ar
+        join community_activity ca on ca.id = ar.activity_id and ca.deleted = 0
+        where ar.user_id = #{userId}
+          and ar.deleted = 0
+        <if test="status != null and status != ''">
+            and ca.status = #{status}
+        </if>
+        order by ca.activity_start desc, ar.id desc
+    </select>
+
+    <!-- 管理端查询某活动的报名名单和签到状态。 -->
+    <select id="selectByActivity" resultType="com.example.oldcaresys.entity.DTO.ActivityRegistrationDTO">
+        select ar.id as registration_id,
+               ar.user_id,
+               u.phone,
+               u.real_name,
+               ar.check_in_status,
+               ar.check_in_time,
+               ar.create_time as registration_time
+        from activity_registration ar
+        join user u on u.id = ar.user_id and u.deleted = 0
+        where ar.activity_id = #{activityId}
+          and ar.registration_status = 'REGISTERED'
+          and ar.deleted = 0
+        <if test="checkInStatus != null and checkInStatus != ''">
+            and ar.check_in_status = #{checkInStatus}
+        </if>
+        order by ar.create_time desc, ar.id desc
+    </select>
+
+    <!-- 条件签到：只有已报名且尚未签到时更新成功，保证签到奖励只触发一次。 -->
+    <update id="markCheckedIn">
+        update activity_registration ar
+        join community_activity ca on ca.id = ar.activity_id
+        set ar.check_in_status = 'CHECKED_IN',
+            ar.check_in_time = #{now},
+            ar.update_time = #{now}
+        where ar.user_id = #{userId}
+          and ar.activity_id = #{activityId}
+          and ar.deleted = 0
+          and ar.registration_status = 'REGISTERED'
+          and ar.check_in_status = 'NOT_CHECKED_IN'
+          and ca.deleted = 0
+          and ca.status = 'IN_PROGRESS'
+          and ca.activity_start &lt;= #{now}
+          and ca.activity_end &gt;= #{now}
+    </update>
+</mapper>

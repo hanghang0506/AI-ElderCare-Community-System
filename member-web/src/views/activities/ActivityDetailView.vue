@@ -1,0 +1,18 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { showSuccessToast } from 'vant'
+import PageNav from '@/components/PageNav.vue'
+import LoadState from '@/components/LoadState.vue'
+import * as api from '@/api/activities'
+import { formatDateTime, statusLabel, statusType } from '@/utils/format'
+import { confirmAction } from '@/utils/confirm'
+const route=useRoute(),loading=ref(true),working=ref(false),error=ref(''),item=ref({}),registration=ref({registered:false})
+const remaining=computed(()=>Math.max(0,(item.value.maxParticipants||0)-(item.value.currentParticipants||0)))
+async function load(){loading.value=true;try{[item.value,registration.value]=await Promise.all([api.getActivity(route.params.id),api.getRegistration(route.params.id)])}catch(e){error.value=e.message}finally{loading.value=false}}
+async function register(){if(!await confirmAction({title:'确认报名？',message:`您将报名参加“${item.value.title}”，请确认活动时间方便参加。`}))return;working.value=true;try{await api.registerActivity(route.params.id);showSuccessToast('报名成功');await load()}finally{working.value=false}}
+async function cancel(){if(!await confirmAction({title:'确认取消报名？',message:`取消“${item.value.title}”的报名后将释放名额，报名截止前仍可重新报名。`,confirmButtonText:'确认取消'}))return;working.value=true;try{await api.cancelActivity(route.params.id);showSuccessToast('报名已取消');await load()}finally{working.value=false}}
+async function checkIn(){if(!await confirmAction({title:'确认签到？',message:'请在活动现场签到。签到成功将获得活动积分。'}))return;working.value=true;try{const result=await api.checkIn(route.params.id);showSuccessToast(result?.pointsDuplicate?'您已经签到过了':'签到成功，积分已到账');await load()}finally{working.value=false}}
+onMounted(load)
+</script>
+<template><div><PageNav title="活动详情" /><main class="sub-page"><LoadState :loading="loading" :error="error" @retry="load"><van-image v-if="item.coverUrl" width="100%" height="210" radius="22" fit="cover" :src="item.coverUrl" /><section class="card card-body" :style="{marginTop:item.coverUrl?'12px':'0'}"><div style="display:flex;justify-content:space-between;gap:12px"><h1 style="margin:0;font-size:1.45rem;line-height:1.4">{{ item.title }}</h1><van-tag :type="statusType(item.status)">{{ statusLabel(item.status) }}</van-tag></div><dl class="detail-list" style="margin-top:12px"><div class="detail-row"><dt>活动地点</dt><dd>{{ item.location }}</dd></div><div class="detail-row"><dt>活动时间</dt><dd>{{ formatDateTime(item.activityStart) }}<br>至 {{ formatDateTime(item.activityEnd) }}</dd></div><div class="detail-row"><dt>报名截止</dt><dd>{{ formatDateTime(item.registrationEnd) }}</dd></div><div class="detail-row"><dt>剩余名额</dt><dd>{{ remaining }} / {{ item.maxParticipants }}</dd></div></dl></section><section class="card card-body" style="margin-top:12px"><h2 style="margin-top:0">活动介绍</h2><div class="article-content">{{ item.content||'暂无活动介绍' }}</div></section><div class="sticky-action"><van-button v-if="!registration.registered" type="primary" :disabled="item.status!=='REGISTRATING'||remaining<=0" :loading="working" @click="register">{{ remaining<=0?'名额已满':'立即报名' }}</van-button><template v-else-if="registration.checkInStatus!=='CHECKED_IN'"><van-button v-if="item.status==='REGISTRATING'" plain type="danger" :loading="working" @click="cancel">取消报名</van-button><van-button v-if="item.status==='IN_PROGRESS'" type="primary" :loading="working" @click="checkIn">现场签到</van-button><van-button v-if="!['REGISTRATING','IN_PROGRESS'].includes(item.status)" disabled>活动已结束</van-button></template><van-button v-else disabled icon="success">已完成签到</van-button></div></LoadState></main></div></template>

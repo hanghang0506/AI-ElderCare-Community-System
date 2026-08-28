@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.example.oldcaresys.mapper.SysConfigMapper">
+
+    <!-- 查询全部有效系统配置，供管理端列表展示。 -->
+    <select id="selectList" resultType="com.example.oldcaresys.entity.SysConfig">
+        select * from sys_config
+        where deleted = 0
+        order by id
+    </select>
+
+    <!-- 按唯一configKey读取配置；Service在其上增加Spring Cache缓存。 -->
+    <select id="selectByKey" parameterType="string" resultType="com.example.oldcaresys.entity.SysConfig">
+        select * from sys_config
+        where config_key = #{configKey}
+          and deleted = 0
+    </select>
+
+    <!-- 按configKey更新配置值，成功后Service负责清除旧缓存。 -->
+    <update id="update" parameterType="com.example.oldcaresys.entity.SysConfig">
+        update sys_config
+        set config_value = #{configValue}
+        where config_key = #{configKey}
+          and deleted = 0
+    </update>
+</mapper>

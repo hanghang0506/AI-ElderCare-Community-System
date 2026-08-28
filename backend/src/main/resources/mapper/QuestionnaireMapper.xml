@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.QuestionnaireMapper">
+    <!-- 管理员创建问卷，初始状态由Service传入并回填自增ID。 -->
+    <insert id="insertQuestionnaire" useGeneratedKeys="true" keyProperty="id">
+        insert into questionnaire(title, description, status, create_time, update_time, deleted)
+        values(#{title}, #{description}, #{status}, #{createTime}, #{updateTime}, 0)
+    </insert>
+    <!-- 更新问卷标题和说明等基本信息。 -->
+    <update id="updateQuestionnaire">
+        update questionnaire set title=#{title}, description=#{description}, update_time=#{updateTime}
+        where id=#{id} and deleted=0 and status != 'PUBLISHED'
+    </update>
+    <!-- 发布或下架问卷；合法状态流转由Service校验。 -->
+    <update id="updateStatus">
+        update questionnaire set status=#{status}, update_time=now() where id=#{id} and deleted=0
+    </update>
+    <!-- 逻辑删除问卷，保留历史评测引用。 -->
+    <update id="softDeleteQuestionnaire">
+        update questionnaire set deleted=1, update_time=now()
+        where id=#{id} and deleted=0 and status != 'PUBLISHED'
+    </update>
+    <!-- 删除问卷时同步逻辑删除其全部题目。 -->
+    <update id="softDeleteQuestionsByQuestionnaire">
+        update question set deleted=1, update_time=now()
+        where questionnaire_id=#{questionnaireId} and deleted=0
+    </update>
+    <!-- 管理端按ID查询问卷，不限制发布状态。 -->
+    <select id="selectById" resultType="com.example.oldcaresys.entity.Questionnaire">
+        select * from questionnaire where id=#{id} and deleted=0
+    </select>
+    <!-- 会员端只能按ID查询已发布问卷。 -->
+    <select id="selectPublishedById" resultType="com.example.oldcaresys.entity.Questionnaire">
+        select * from questionnaire where id=#{id} and status='PUBLISHED' and deleted=0
+    </select>
+    <!-- 管理端问卷列表，包含不同状态。 -->
+    <select id="selectAll" resultType="com.example.oldcaresys.entity.Questionnaire">
+        select * from questionnaire where deleted=0 order by update_time desc, id desc
+    </select>
+    <!-- 会员端已发布问卷列表。 -->
+    <select id="selectPublished" resultType="com.example.oldcaresys.entity.Questionnaire">
+        select * from questionnaire where status='PUBLISHED' and deleted=0 order by id desc
+    </select>
+
+    <!-- 向问卷添加题目，支持SINGLE、MULTIPLE和TEXT。 -->
+    <insert id="insertQuestion" useGeneratedKeys="true" keyProperty="id">
+        insert into question(questionnaire_id, content, type, options, sort_order,
+                             create_time, update_time, deleted)
+        values(#{questionnaireId}, #{content}, #{type}, #{options}, #{sortOrder},
+               #{createTime}, #{updateTime}, 0)
+    </insert>
+    <!-- 更新题目内容、类型、选项和排序值。 -->
+    <update id="updateQuestion">
+        update question set content=#{content}, type=#{type}, options=#{options},
+                            sort_order=#{sortOrder}, update_time=#{updateTime}
+        where id=#{id} and questionnaire_id=#{questionnaireId} and deleted=0
+    </update>
+    <!-- 逻辑删除单道题目。 -->
+    <update id="softDeleteQuestion">
+        update question set deleted=1, update_time=now()
+        where id=#{id} and questionnaire_id=#{questionnaireId} and deleted=0
+    </update>
+    <!-- 按题目ID查询未删除题目。 -->
+    <select id="selectQuestionById" resultType="com.example.oldcaresys.entity.Question">
+        select * from question where id=#{id} and deleted=0
+    </select>
+    <!-- 按排序值查询问卷全部题目，保证前端展示顺序稳定。 -->
+    <select id="selectQuestions" resultType="com.example.oldcaresys.entity.Question">
+        select * from question where questionnaire_id=#{questionnaireId} and deleted=0
+        order by sort_order, id
+    </select>
+    <!-- 统计问卷题目数，发布前用于校验问卷不能没有题目。 -->
+    <select id="countQuestions" resultType="int">
+        select count(*) from question where questionnaire_id=#{questionnaireId} and deleted=0
+    </select>
+</mapper>

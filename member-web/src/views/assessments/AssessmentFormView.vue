@@ -1,0 +1,16 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { showFailToast, showSuccessToast } from 'vant'
+import PageNav from '@/components/PageNav.vue'
+import LoadState from '@/components/LoadState.vue'
+import * as api from '@/api/assessments'
+import { requestId } from '@/utils/format'
+import { confirmAction } from '@/utils/confirm'
+const route=useRoute(),router=useRouter(),loading=ref(true),submitting=ref(false),error=ref(''),item=ref({}),answers=reactive({})
+async function load(){loading.value=true;try{item.value=await api.getQuestionnaire(route.params.id);for(const q of item.value.questions||[])answers[q.id]=q.type==='MULTIPLE'?[]:''}catch(e){error.value=e.message}finally{loading.value=false}}
+const answered=(q)=>q.type==='MULTIPLE'?answers[q.id]?.length>0:String(answers[q.id]??'').trim().length>0
+async function submit(){const missing=(item.value.questions||[]).find(q=>!answered(q));if(missing)return showFailToast(`请完成：${missing.content}`);if(!await confirmAction({title:'确认提交评测？',message:'提交后答案不能修改，AI 将根据本次答案生成评分和建议。'}))return;submitting.value=true;try{const result=await api.submitAssessment({questionnaireId:Number(route.params.id),requestId:requestId('assessment'),answers:item.value.questions.map(q=>({questionId:q.id,answer:answers[q.id]}))});showSuccessToast(result?.duplicate?'评测已提交，请勿重复操作':'提交成功，正在生成建议');router.replace(`/assessment-results/${result.resultId}`)}finally{submitting.value=false}}
+onMounted(load)
+</script>
+<template><div><PageNav title="填写健康评测" /><main class="sub-page"><LoadState :loading="loading" :error="error" @retry="load"><section class="card card-body"><h1 style="margin:0;font-size:1.45rem">{{ item.title }}</h1><p style="margin-bottom:0;color:var(--muted);line-height:1.7">{{ item.description }}</p></section><section v-for="(q,index) in item.questions||[]" :key="q.id" class="card card-body" style="margin-top:12px"><div style="display:flex;gap:9px;align-items:start"><span style="display:grid;flex:0 0 auto;width:30px;height:30px;place-items:center;border-radius:10px;color:#fff;background:var(--brand);font-weight:800">{{ index+1 }}</span><div style="flex:1"><h2 style="margin:2px 0 15px;font-size:1.02rem;line-height:1.6">{{ q.content }}</h2><van-radio-group v-if="q.type==='SINGLE'" v-model="answers[q.id]"><van-cell-group><van-cell v-for="option in q.options" :key="option" clickable :title="option" @click="answers[q.id]=option"><template #right-icon><van-radio :name="option" /></template></van-cell></van-cell-group></van-radio-group><van-checkbox-group v-else-if="q.type==='MULTIPLE'" v-model="answers[q.id]"><van-cell-group><van-cell v-for="option in q.options" :key="option" clickable :title="option" @click="answers[q.id].includes(option)?answers[q.id].splice(answers[q.id].indexOf(option),1):answers[q.id].push(option)"><template #right-icon><van-checkbox :name="option" /></template></van-cell></van-cell-group></van-checkbox-group><van-field v-else v-model="answers[q.id]" type="textarea" rows="3" maxlength="500" show-word-limit placeholder="请填写您的情况" style="border:1px solid var(--line);border-radius:14px" /></div></div></section><div class="sticky-action"><van-button type="primary" :loading="submitting" @click="submit">提交并获取 AI 建议</van-button></div></LoadState></main></div></template>

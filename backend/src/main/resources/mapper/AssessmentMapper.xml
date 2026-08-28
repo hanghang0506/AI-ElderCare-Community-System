@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.AssessmentMapper">
+    <!-- 保存答卷快照；user_id + request_id唯一约束配合INSERT IGNORE实现提交幂等。 -->
+    <insert id="insertIgnore" useGeneratedKeys="true" keyProperty="id">
+        insert ignore into assessment_result
+          (user_id, questionnaire_id, request_id, answers, ai_score, ai_suggestion,
+           status, last_error, completed_time, create_time, update_time, deleted)
+        values
+          (#{userId}, #{questionnaireId}, #{requestId}, #{answers}, null, null,
+           #{status}, null, null, #{createTime}, #{updateTime}, 0)
+    </insert>
+    <!-- 根据会员和requestId查找重复提交产生的已有评测。 -->
+    <select id="selectByUserAndRequest" resultType="com.example.oldcaresys.entity.AssessmentResult">
+        select * from assessment_result
+        where user_id=#{userId} and request_id=#{requestId} and deleted=0
+    </select>
+    <!-- 内部任务按ID查询评测结果，不承担会员归属校验。 -->
+    <select id="selectById" resultType="com.example.oldcaresys.entity.AssessmentResult">
+        select * from assessment_result where id=#{id} and deleted=0
+    </select>
+    <!-- 会员查看评测详情时同时匹配id和userId，防止越权。 -->
+    <select id="selectOwnedById" resultType="com.example.oldcaresys.entity.AssessmentResult">
+        select * from assessment_result where id=#{id} and user_id=#{userId} and deleted=0
+    </select>
+    <!-- 查询当前会员的评测历史列表。 -->
+    <select id="selectOwnedList" resultType="com.example.oldcaresys.entity.AssessmentResult">
+        select * from assessment_result where user_id=#{userId} and deleted=0
+        order by create_time desc, id desc
+    </select>
+    <!-- AI分析成功后保存评分、建议并把状态改为SUCCESS。 -->
+    <update id="markSuccess">
+        update assessment_result
+        set ai_score=#{score}, ai_suggestion=#{suggestion}, status='SUCCESS',
+            last_error=null, completed_time=#{completedTime}, update_time=now()
+        where id=#{id} and deleted=0 and status != 'SUCCESS'
+    </update>
+    <!-- AI失败时只更新失败状态，答卷快照仍然保留以便补偿重试。 -->
+    <update id="markFailed">
+        update assessment_result set status='FAILED', last_error=#{lastError}, update_time=now()
+        where id=#{id} and deleted=0 and status != 'SUCCESS'
+    </update>
+</mapper>

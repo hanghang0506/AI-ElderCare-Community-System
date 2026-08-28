@@ -1,0 +1,3 @@
+<script setup>import { useRouter } from 'vue-router'; const router = useRouter()</script>
+<template><main class="error-page"><span>404</span><h1>没有找到这个页面</h1><p>检查地址是否正确，或返回运营总览。</p><el-button type="primary" @click="router.push('/dashboard')">返回首页</el-button></main></template>
+<style scoped>.error-page{min-height:100dvh;display:grid;place-items:center;align-content:center;gap:12px;text-align:center;background:var(--canvas)}span{font-size:clamp(90px,18vw,180px);font-weight:900;line-height:.8;color:var(--accent-soft);letter-spacing:-.08em}h1{margin:18px 0 0}p{margin:0 0 12px;color:var(--muted)}</style>

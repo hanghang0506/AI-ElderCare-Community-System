@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.example.oldcaresys.mapper.RefreshTokenMapper">
+
+    <!-- 登录或刷新成功后保存Refresh Token会话记录。 -->
+    <insert id="insert" parameterType="com.example.oldcaresys.entity.RefreshToken" useGeneratedKeys="true" keyProperty="id">
+        insert into refresh_token (user_id, token, expire_time, create_time)
+        values (#{userId}, #{token}, #{expireTime}, #{createTime})
+    </insert>
+
+    <!-- 刷新时确认Token仍在数据库白名单中且未被轮换/登出撤销。 -->
+    <select id="selectByToken" parameterType="string" resultType="com.example.oldcaresys.entity.RefreshToken">
+        select * from refresh_token
+        where token = #{token}
+    </select>
+
+    <!-- 登出或轮换时物理删除指定Refresh Token，使其立即失效。 -->
+    <delete id="deleteByToken" parameterType="string">
+        delete from refresh_token
+        where token = #{token}
+    </delete>
+
+    <!-- 修改密码、管理员重置或全端登出时撤销该用户全部Refresh Token。 -->
+    <delete id="deleteByUserId" parameterType="long">
+        delete from refresh_token
+        where user_id = #{userId}
+    </delete>
+
+    <!-- 定时分批删除已过期Refresh Token，LIMIT避免一次删除过多。 -->
+    <delete id="deleteExpired">
+        delete from refresh_token
+        where expire_time &lt;= #{now}
+        order by id
+        limit #{limit}
+    </delete>
+</mapper>

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.HealthGuidanceMapper">
+    <!-- 按daily_key幂等创建健康指导，同一用户同一指标同一天只生成一次。 -->
+    <insert id="insertIgnore" useGeneratedKeys="true" keyProperty="id">
+        insert ignore into health_guidance
+          (user_id, health_record_id, indicator, abnormal_date, trigger_snapshot,
+           type, content, status, last_error, is_read, create_time, update_time, deleted)
+        values
+          (#{userId}, #{healthRecordId}, #{indicator}, #{abnormalDate}, #{triggerSnapshot},
+           #{type}, null, #{status}, null, 0, #{createTime}, #{updateTime}, 0)
+    </insert>
+    <!-- 根据每日去重Key取得已有指导记录。 -->
+    <select id="selectByDailyKey" resultType="com.example.oldcaresys.entity.HealthGuidance">
+        select * from health_guidance
+        where user_id=#{userId} and indicator=#{indicator} and abnormal_date=#{abnormalDate}
+    </select>
+    <!-- AI任务内部按ID查询指导实体。 -->
+    <select id="selectById" resultType="com.example.oldcaresys.entity.HealthGuidance">
+        select * from health_guidance where id=#{id} and deleted=0
+    </select>
+    <!-- AI生成建议成功后保存内容并更新状态。 -->
+    <update id="markSuccess">
+        update health_guidance set content=#{content}, status='SUCCESS',
+            last_error=null, update_time=now()
+        where id=#{id} and deleted=0 and status != 'SUCCESS'
+    </update>
+    <!-- AI调用失败时记录状态，保留异常指标和原始业务记录供重试。 -->
+    <update id="markFailed">
+        update health_guidance set status='FAILED', last_error=#{lastError}, update_time=now()
+        where id=#{id} and deleted=0 and status != 'SUCCESS'
+    </update>
+    <!-- 查询当前会员自己的健康指导列表。 -->
+    <select id="selectOwnedList" resultType="com.example.oldcaresys.entity.DTO.HealthGuidanceDTO">
+        select id, health_record_id, indicator, abnormal_date, type, content,
+               status, is_read, create_time
+        from health_guidance where user_id=#{userId} and deleted=0
+        order by create_time desc, id desc
+    </select>
+    <!-- 按指导ID和userId查询本人详情，防止读取其他会员建议。 -->
+    <select id="selectOwnedDetail" resultType="com.example.oldcaresys.entity.DTO.HealthGuidanceDTO">
+        select id, health_record_id, indicator, abnormal_date, type, content,
+               status, is_read, create_time
+        from health_guidance where id=#{id} and user_id=#{userId} and deleted=0
+    </select>
+    <!-- 仅本人能够把自己的健康指导标为已读。 -->
+    <update id="markRead">
+        update health_guidance set is_read=1, update_time=now()
+        where id=#{id} and user_id=#{userId} and deleted=0
+    </update>
+</mapper>

@@ -1,0 +1,29 @@
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Java
+**/target/
+*.log
+log/
+
+# Node
+**/node_modules/
+**/dist/
+**/.vite/
+npm-debug.log*
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+**/application-local.yml
+**/application-local.yaml
+**/application-local.properties
+
+# Runtime uploads
+uploads/
+backend/uploads/

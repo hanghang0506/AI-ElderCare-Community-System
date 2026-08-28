@@ -1,0 +1,11 @@
+<script setup>
+import { reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { showFailToast, showSuccessToast } from 'vant'
+import PageNav from '@/components/PageNav.vue'
+import * as api from '@/api/health'
+const router=useRouter(),saving=ref(false),form=reactive({systolic:'',diastolic:'',bloodSugar:'',heartRate:'',weight:'',memo:'',recordedAt:''})
+const numberOrNull=(v)=>v===''?null:Number(v)
+async function submit(){const systolic=numberOrNull(form.systolic),diastolic=numberOrNull(form.diastolic);if((systolic===null)!==(diastolic===null))return showFailToast('收缩压和舒张压需要同时填写');if(systolic!==null&&diastolic>=systolic)return showFailToast('收缩压应高于舒张压，例如 120/80');saving.value=true;try{await api.createRecord({systolic,diastolic,bloodSugar:numberOrNull(form.bloodSugar),heartRate:numberOrNull(form.heartRate),weight:Number(form.weight),memo:form.memo||null,recordedAt:form.recordedAt?`${form.recordedAt}:00`:null});showSuccessToast('健康数据已记录');router.replace('/health')}finally{saving.value=false}}
+</script>
+<template><div><PageNav title="记录健康数据" /><main class="sub-page"><van-notice-bar wrapable :scrollable="false" text="请按实际测量结果填写。血压通常写作收缩压/舒张压，例如 120/80；BMI 将由身高和体重自动计算。" /><van-form class="form-card" style="margin-top:14px" @submit="submit"><van-field v-model="form.systolic" type="digit" label="收缩压（高压）" placeholder="例如 120" suffix="mmHg" /><van-field v-model="form.diastolic" type="digit" label="舒张压（低压）" placeholder="例如 80" suffix="mmHg" /><van-field v-model="form.bloodSugar" type="number" label="血糖" placeholder="1.0～50.0" suffix="mmol/L" /><van-field v-model="form.heartRate" type="digit" label="心率" placeholder="30～220" suffix="次/分" /><van-field v-model="form.weight" type="number" label="体重" placeholder="20～300" suffix="kg" :rules="[{required:true,message:'体重不能为空'}]" /><van-field v-model="form.recordedAt" type="datetime-local" label="测量时间" placeholder="不填则使用当前时间" /><van-field v-model="form.memo" type="textarea" rows="3" autosize maxlength="500" show-word-limit label="备注" placeholder="例如：早晨空腹测量" /><div class="form-actions"><van-button class="primary-button" type="primary" native-type="submit" :loading="saving">保存健康记录</van-button></div></van-form></main></div></template>

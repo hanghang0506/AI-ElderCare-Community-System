@@ -1,0 +1,10 @@
+import http, { unwrap } from '@/utils/request'
+export const getQuestionnaires = () => unwrap(http.get('/api/admin/questionnaires'))
+export const getQuestionnaire = (id) => unwrap(http.get(`/api/admin/questionnaires/${id}`))
+export const createQuestionnaire = (data) => unwrap(http.post('/api/admin/questionnaires', data))
+export const updateQuestionnaire = (id, data) => unwrap(http.put(`/api/admin/questionnaires/${id}`, data))
+export const updateQuestionnaireStatus = (id, status) => unwrap(http.patch(`/api/admin/questionnaires/${id}/status`, { status }))
+export const deleteQuestionnaire = (id) => unwrap(http.delete(`/api/admin/questionnaires/${id}`))
+export const addQuestion = (id, data) => unwrap(http.post(`/api/admin/questionnaires/${id}/questions`, data))
+export const updateQuestion = (id, questionId, data) => unwrap(http.put(`/api/admin/questionnaires/${id}/questions/${questionId}`, data))
+export const deleteQuestion = (id, questionId) => unwrap(http.delete(`/api/admin/questionnaires/${id}/questions/${questionId}`))

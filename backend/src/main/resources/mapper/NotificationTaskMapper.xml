@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.oldcaresys.mapper.NotificationTaskMapper">
+
+    <!-- 根据接收用户和业务幂等键查询通知任务，识别重复创建。 -->
+    <select id="selectByUserAndKey" resultType="com.example.oldcaresys.entity.NotificationTask">
+        select *
+        from notification_task
+        where user_id = #{userId}
+          and idempotency_key = #{idempotencyKey}
+    </select>
+
+    <!-- 按任务ID普通查询通知任务。 -->
+    <select id="selectById" resultType="com.example.oldcaresys.entity.NotificationTask">
+        select * from notification_task where id = #{taskId}
+    </select>
+
+    <!-- 加行锁查询通知任务，防止多个重试线程同时投递。 -->
+    <select id="selectByIdForUpdate" resultType="com.example.oldcaresys.entity.NotificationTask">
+        select * from notification_task where id = #{taskId} for update
+    </select>
+
+    <!-- 唯一索引兜住并发重复请求；插入被忽略后 Service 会返回原任务。 -->
+    <insert id="insertIgnore" parameterType="com.example.oldcaresys.entity.NotificationTask"
+            useGeneratedKeys="true" keyProperty="id">
+        insert ignore into notification_task
+            (user_id, type, title, content, biz_type, biz_id, idempotency_key,
+             status, retry_count, next_retry_time, last_error, create_time, update_time)
+        values
+            (#{userId}, #{type}, #{title}, #{content}, #{bizType}, #{bizId}, #{idempotencyKey},
+             #{status}, #{retryCount}, #{nextRetryTime}, #{lastError}, #{createTime}, #{updateTime})
+    </insert>
+
+    <!-- 站内消息落库成功后标记任务SUCCESS并清空错误信息。 -->
+    <update id="markSuccess">
+        update notification_task
+        set status = 'SUCCESS',
+            next_retry_time = null,
+            last_error = null,
+            update_time = now()
+        where id = #{taskId}
+    </update>
+
+    <!-- 投递失败后记录原因、重试次数和下次补偿时间。 -->
+    <update id="markFailed">
+        update notification_task
+        set status = 'FAILED',
+            retry_count = retry_count + 1,
+            next_retry_time = #{nextRetryTime},
+            last_error = #{lastError},
+            update_time = now()
+        where id = #{taskId}
+          and status != 'SUCCESS'
+    </update>
+
+    <!-- 管理员手动重试时把失败任务恢复为PENDING。 -->
+    <update id="resetForRetry">
+        update notification_task
+        set status = 'PENDING',
+            retry_count = 0,
+            next_retry_time = now(),
+            last_error = null,
+            update_time = now()
+        where id = #{taskId}
+          and status = 'FAILED'
+    </update>
+
+    <!-- 查询当前到期且可以补偿的任务ID，每批LIMIT避免一次处理过多。 -->
+    <select id="selectDispatchableIds" resultType="long">
+        select id
+        from notification_task
+        where retry_count &lt; #{maxRetryCount}
+          and (
+            status = 'PENDING'
+            or (status = 'FAILED' and next_retry_time &lt;= #{now})
+          )
+        order by id
+        limit #{limit}
+    </select>
+
+    <!-- 管理端通知任务列表：状态和接收用户都是可选筛选条件。 -->
+    <select id="selectTaskList"
+            resultType="com.example.oldcaresys.entity.DTO.NotificationTaskDTO">
+        select id, user_id, type, title, biz_type, biz_id, status,
+               retry_count, next_retry_time, last_error, create_time, update_time
+        from notification_task
+        <where>
+            <if test="status != null and status != ''">
+                status = #{status}
+            </if>
+            <if test="userId != null">
+                and user_id = #{userId}
+            </if>
+        </where>
+        order by create_time desc, id desc
+    </select>
+
+    <!-- 校验指定用户是不是当前启用的会员。 -->
+    <select id="selectEnabledMemberId" resultType="long">
+        select id
+        from user
+        where id = #{userId}
+          and role = 'MEMBER'
+          and status = 'ENABLED'
+          and deleted = 0
+    </select>
+
+    <!-- 查询全部启用会员ID，供管理员全员推送。 -->
+    <select id="selectAllEnabledMemberIds" resultType="long">
+        select id
+        from user
+        where role = 'MEMBER'
+          and status = 'ENABLED'
+          and deleted = 0
+        order by id
+    </select>
+
+    <!-- 从指定ID集合中过滤出真实且启用的会员，防止向无效账号投递。 -->
+    <select id="selectEnabledMemberIds" resultType="long">
+        select id
+        from user
+        where role = 'MEMBER'
+          and status = 'ENABLED'
+          and deleted = 0
+          and id in
+          <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+              #{userId}
+          </foreach>
+        order by id
+    </select>
+</mapper>
